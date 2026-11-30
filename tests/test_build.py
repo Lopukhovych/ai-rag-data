@@ -339,3 +339,44 @@ def test_select_corpus_drops_repeated_doc_ids():
         picked = [ids[i] for i in rows]
         assert len(picked) == len(set(picked)), (profile, picked)
         assert "a" in picked
+
+
+def test_handwritten_documents_are_pinned_into_corpus_and_clones(tmp_path):
+    docs = fakes.make_docs()
+    rows = [
+        (i, s)
+        for i, s in zip(docs["doc_id"], docs["source_type"], strict=True)
+        if s in {"confluence", "google_drive"}
+    ]
+    target = rows[-1][0]
+    hand = tmp_path / "hand"
+    fakes.write_handwritten(hand)
+    with (hand / "questions" / "probes.jsonl").open("w") as f:
+        f.write(
+            json.dumps(
+                {
+                    "probe_id": "p1",
+                    "kind": "permission",
+                    "user_id": "u001",
+                    "question": "q",
+                    "expected_behavior": "answer",
+                    "expected_doc_ids": [f"sub_{target}"],
+                    "forbidden_doc_ids": ["rt_001"],
+                }
+            )
+            + "\n"
+        )
+    questions = fakes.make_questions(docs)
+    b.build(
+        "mini",
+        docs,
+        questions,
+        tmp_path / "build",
+        revisions=REVISIONS,
+        mini_size=20,
+        tickets_rows=fakes.make_tickets(),
+        handwritten_dir=hand,
+    )
+    corpus = tmp_path / "build" / "mini" / "corpus"
+    assert list(corpus.glob(f"*/{target}.json"))
+    assert list(corpus.glob(f"*/sub_{target}.json"))
