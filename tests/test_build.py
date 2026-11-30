@@ -325,3 +325,17 @@ def test_render_pdfs_survives_tall_table_cell(tmp_path, monkeypatch):
     }
     out = b.render_pdfs([doc], tmp_path, random.Random(1))
     assert out and (tmp_path / "dsid_x.pdf").stat().st_size > 0
+
+
+def test_select_corpus_drops_repeated_doc_ids():
+    import random
+
+    ids = ["a", "b", "a", "c", "b", "d"]
+    sources = ["google_drive"] * len(ids)
+    for profile in ("mini", "full"):
+        rows = b.select_corpus(
+            profile, ids, sources, {"a"}, random.Random(1), mini_size=10
+        )
+        picked = [ids[i] for i in rows]
+        assert len(picked) == len(set(picked)), (profile, picked)
+        assert "a" in picked

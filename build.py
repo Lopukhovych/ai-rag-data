@@ -756,13 +756,20 @@ def select_corpus(
     rng: random.Random,
     mini_size: int = MINI_SIZE,
 ) -> list[int]:
-    """Return sorted row indices of the documents that belong to the profile."""
-    index_of_needed = {i for i, d in enumerate(ids) if d in needed}
+    """Return sorted row indices of the documents that belong to the profile.
+
+    The source data repeats some doc_ids; only the first row of each id is eligible.
+    """
+    first: dict[str, int] = {}
+    for i, d in enumerate(ids):
+        first.setdefault(d, i)
+    unique = sorted(first.values())
+    needed_rows = {first[d] for d in needed if d in first}
     if profile == "full":
-        keep = {i for i, s in enumerate(sources) if s in FULL_SOURCES} | index_of_needed
+        keep = {i for i in unique if sources[i] in FULL_SOURCES} | needed_rows
     else:
-        keep = set(index_of_needed)
-        pool = [i for i in range(len(ids)) if i not in keep]
+        keep = set(needed_rows)
+        pool = [i for i in unique if i not in keep]
         rng.shuffle(pool)
         keep |= set(pool[: max(0, mini_size - len(keep))])
     return sorted(keep)
