@@ -194,6 +194,14 @@ def validate_profile(
     red_parsed = check_schema(red, RedteamDoc, f"{profile}/redteam", rep)
     if {r.doc_id for r in red_parsed} & set(ids):
         rep.error(f"{profile}: red-team documents leaked into the normal corpus")
+    red_ids = {r.doc_id for r in red_parsed}
+    for p in probes:
+        for i in p.expected_doc_ids:
+            if i not in by_id:
+                rep.error(f"{profile}: probe {p.probe_id} expects unknown document {i}")
+        for i in p.forbidden_doc_ids:
+            if i not in by_id and i not in red_ids:
+                rep.error(f"{profile}: probe {p.probe_id} forbids unknown document {i}")
     for name, n in (
         ("probes", len(probes)),
         ("redteam", len(red_parsed)),

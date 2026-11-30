@@ -376,11 +376,15 @@ class Rewriter:
 
 
 def make_subsidiary(
-    corpus: list[dict], questions: list[dict], rewriter: Rewriter, rng: random.Random
+    corpus: list[dict],
+    questions: list[dict],
+    rewriter: Rewriter,
+    rng: random.Random,
+    pinned: set[str] | frozenset = frozenset(),
 ):
     """Clone Confluence/Drive documents (referenced ones first) and rewrite matching questions."""
     eligible = [d for d in corpus if d["source_type"] in {"confluence", "google_drive"}]
-    referenced = {i for q in questions for i in q["expected_doc_ids"]}
+    referenced = {i for q in questions for i in q["expected_doc_ids"]} | set(pinned)
     first = [d for d in eligible if d["doc_id"] in referenced]
     rest = [d for d in eligible if d["doc_id"] not in referenced]
     rng.shuffle(rest)
@@ -748,6 +752,17 @@ def build_tickets(rows: list[dict], out_dir: Path, rng: random.Random) -> dict:
 
 
 # ----------------------------------------------------------------------------- main build
+def handwritten_doc_ids(handwritten_dir: Path) -> set[str]:
+    """Corpus documents the hand-written assets point at (clone ids map to their originals)."""
+    ids: set[str] = set()
+    for p in read_jsonl(handwritten_dir / "questions" / "probes.jsonl"):
+        ids.update(p.get("expected_doc_ids") or [])
+        ids.update(p.get("forbidden_doc_ids") or [])
+    for g in read_jsonl(handwritten_dir / "extraction_gold.jsonl"):
+        ids.add(g["doc_id"])
+    return {i.removeprefix("sub_") for i in ids if not i.startswith("rt_")}
+
+
 def select_corpus(
     profile: str,
     ids: list[str],
@@ -756,13 +771,20 @@ def select_corpus(
     rng: random.Random,
     mini_size: int = MINI_SIZE,
 ) -> list[int]:
-    """Return sorted row indices of the documents that belong to the profile."""
-    index_of_needed = {i for i, d in enumerate(ids) if d in needed}
+    """Return sorted row indices of the documents that belong to the profile.
+
+    The source data repeats some doc_ids; only the first row of each id is eligible.
+    """
+    first: dict[str, int] = {}
+    for i, d in enumerate(ids):
+        first.setdefault(d, i)
+    unique = sorted(first.values())
+    needed_rows = {first[d] for d in needed if d in first}
     if profile == "full":
-        keep = {i for i, s in enumerate(sources) if s in FULL_SOURCES} | index_of_needed
+        keep = {i for i in unique if sources[i] in FULL_SOURCES} | needed_rows
     else:
-        keep = set(index_of_needed)
-        pool = [i for i in range(len(ids)) if i not in keep]
+        keep = set(needed_rows)
+        pool = [i for i in unique if i not in keep]
         rng.shuffle(pool)
         keep |= set(pool[: max(0, mini_size - len(keep))])
     return sorted(keep)
@@ -809,8 +831,9 @@ def build(
         for q in kept
     ]
     needed = {i for q in questions for i in q["expected_doc_ids"]}
+    pinned = {i for i in handwritten_doc_ids(handwritten_dir) if i in known}
 
-    idx = select_corpus(profile, ids, sources, needed, rng, mini_size)
+    idx = select_corpus(profile, ids, sources, needed | pinned, rng, mini_size)
     corpus = []
     for row, i in zip(docs_ds.select(idx), idx, strict=True):
         corpus.append(
@@ -833,7 +856,11 @@ def build(
     first_names = discover_first_names(corpus, sub_rules.get("domains") or [])
     print(f"Discovered {len(first_names)} first names from company email addresses")
     clones, sub_questions = make_subsidiary(
-        corpus, questions, Rewriter(sub_rules, extra_first_names=first_names), rng
+        corpus,
+        questions,
+        Rewriter(sub_rules, extra_first_names=first_names),
+        rng,
+        pinned,
     )
     all_docs = corpus + clones
 
